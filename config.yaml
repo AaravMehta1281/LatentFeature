@@ -2,8 +2,8 @@
 # Override any value from the CLI with --set section.key=value.
 
 detection:
-  pose_model: yolo11n-pose.pt
-  detect_model: yolo11n.pt
+  pose_model: models/yolo11n-pose.pt
+  detect_model: models/yolo11n.pt
   face_model: models/face_landmarker.task
   device: null              # "mps" on Apple Silicon, "cpu", or null for auto
   cache_conf_floor: 0.1     # detections are cached at this low floor...

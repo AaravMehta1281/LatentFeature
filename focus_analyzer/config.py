@@ -11,8 +11,8 @@ import yaml
 
 @dataclass
 class DetectionConfig:
-    pose_model: str = "yolo11n-pose.pt"
-    detect_model: str = "yolo11n.pt"
+    pose_model: str = "models/yolo11n-pose.pt"
+    detect_model: str = "models/yolo11n.pt"
     face_model: str = "models/face_landmarker.task"
     device: str | None = None  # e.g. "mps", "cpu"; None = auto
     # Low floor used when *caching* detections; the thresholds below are applied later.

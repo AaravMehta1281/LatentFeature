@@ -16,3 +16,5 @@ out/
 *.mp4
 *.m4v
 .DS_Store
+.focus_cache/
+*.tmp
