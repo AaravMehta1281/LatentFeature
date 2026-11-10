@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+# models and outputs
+models/
+*.pt
+*.task
+debug/
+out/
+*.jsonl
+# videos (privacy: never commit footage)
+*.mov
+*.MOV
+*.mp4
+*.m4v
+.DS_Store

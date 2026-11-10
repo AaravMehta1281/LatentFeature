@@ -1,0 +1,9 @@
+numpy
+pyyaml
+pytest
+# Model/video stack (needs Python 3.11 or 3.12 until MediaPipe/PyTorch ship 3.14 wheels):
+ultralytics
+mediapipe
+opencv-python
+pandas
+matplotlib

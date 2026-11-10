@@ -1,0 +1,13 @@
+[project]
+name = "focus-analyzer"
+version = "0.1.0"
+description = "Estimate time spent not working from an iPhone time-lapse of a desk session"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pyyaml"]
+
+[project.optional-dependencies]
+models = ["ultralytics", "mediapipe", "opencv-python", "pandas", "matplotlib"]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

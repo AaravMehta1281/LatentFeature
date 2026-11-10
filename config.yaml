@@ -1,0 +1,55 @@
+# All thresholds. Durations are in REAL seconds; they are converted to frames at runtime.
+# Override any value from the CLI with --set section.key=value.
+
+detection:
+  pose_model: yolo11n-pose.pt
+  detect_model: yolo11n.pt
+  face_model: models/face_landmarker.task
+  device: null              # "mps" on Apple Silicon, "cpu", or null for auto
+  cache_conf_floor: 0.1     # detections are cached at this low floor...
+  max_faces: 3
+  person_conf: 0.4          # ...and these thresholds are applied afterwards
+  phone_conf: 0.25
+  laptop_conf: 0.3
+
+timing:
+  tier_tolerance: 0.25
+  boundary_slack: 0.05
+  unknown_interval_assumption: 1.0
+  expected_playback_fps: 30.0
+  playback_fps_tolerance: 3.0
+  duplicate_diff_threshold: 0.5
+
+main_user:
+  match_iou: 0.3
+  max_center_dist: 0.15     # fraction of frame diagonal
+  ambiguity_ratio: 0.6
+
+phone:
+  max_area_ratio_face: 2.0      # phone area / face area (tablets are much bigger)
+  max_area_ratio_person: 0.05   # fallback when no face is visible
+  max_hand_dist: 0.12           # wrist-to-device distance / person height
+  max_face_dist: 0.1            # device-to-face distance / person height
+  wrist_kpt_conf: 0.3
+  held_if_overlap_without_wrists: true
+
+conversation:
+  turn_angle_deg: 25.0
+  yaw_positive_is_image_right: true   # calibrate empirically
+  min_faces_for_baseline: 5
+  min_height_frac_of_main: 0.25
+  duplicate_iou: 0.7
+
+temporal:
+  smoothing_window_s: 10.0
+  merge_gap_s: 10.0
+  min_duration_s:
+    absent: 30.0
+    on_phone: 10.0
+    possible_conversation: 15.0
+    other_person_present: 15.0
+  other_person_counts_against_focus: false
+
+report:
+  working_sample_every: 25
+  jpeg_quality: 85
