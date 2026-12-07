@@ -4,6 +4,41 @@ Takes an iPhone time-lapse of someone working at a desk and estimates how much o
 session they were **not working**: absent, on their phone, possibly in conversation
 with someone in frame, or turned away from their work. Runs fully locally.
 
+## Why
+
+Focus apps like Latent time a session and record a time-lapse of it, but the timer
+counts every minute, including the ones spent away from the desk, on the phone, or
+chatting. A 1.5-hour session can look like 1.5 hours of deep work when it wasn't.
+The time-lapse already holds the evidence, so this project reads it back and estimates
+how much of the logged time was actually focused.
+
+## Results on three real sessions
+
+Run on three of my own Latent sessions (exported share videos):
+
+| Session | Logged | Focused | Main finding |
+|---|---|---|---|
+| Session 1 | 1h 31m | **69.8%** | ~26% away from the desk, mostly one ~15 min break |
+| Session 2 | 2h 54m | **89.1%** | Short breaks, mostly in the last hour |
+| Session 3 | 1h 8m | **98.4%** | Almost entirely working |
+
+What session 1 (1h 31m) looked like, minute by minute. The top row is the final result
+after smoothing; the bottom row is each frame's raw reading:
+
+![Timeline of a 1h 31m session](docs/timeline-session.png)
+
+**How it works, briefly:** a person/phone detector, a body-pose model and a face model
+look at every frame. Simple rules turn what they see into a state per frame (absent, on
+phone, talking to someone, turned away, working), then a smoothing pass removes
+one-frame blips before totaling. Head direction comes from the face when it's visible,
+and from body keypoints (nose vs. eyes, ears, shoulders) when it isn't; that mapping is
+calibrated per session, so it adapts to wherever the phone was propped up.
+
+**Honest limits:** this is an early prototype checked by spot-checking frames, not
+against a labeled dataset. In those checks most calls were right, and I found two wrong
+ones: someone working in near-profile briefly read as "turned away," and once the tool
+mixed up the user with a person sitting behind them. Details are in [Notes](#notes).
+
 ## Status
 
 | Step | Module | State |
