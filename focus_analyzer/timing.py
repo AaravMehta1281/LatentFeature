@@ -90,10 +90,19 @@ def resolve_interval(
         snapped = snap_to_tier(raw)
         rel_err = abs(raw / snapped - 1)
         if rel_err > tier_tolerance:
+            # Not a native iPhone time-lapse (e.g. an app export, or a session with
+            # pauses): trust the given duration and use the exact interval.
             warnings.append(
-                f"raw interval {raw:.3f}s is {rel_err:.0%} from nearest tier {snapped}s; "
-                "session duration or frame count may be wrong"
+                f"raw interval {raw:.3f}s is {rel_err:.0%} from nearest iPhone tier {snapped}s; "
+                "using the exact interval from the session duration (not a native iPhone "
+                "time-lapse?)"
             )
+            if override_interval is not None and override_interval != raw:
+                warnings.append(
+                    f"--interval-seconds {override_interval} ignored; session duration gives "
+                    f"{raw:.3f}s"
+                )
+            return TimingResult(raw, "session_duration_exact", True, frame_count, raw, warnings)
         expected = expected_interval_for_duration(session_seconds)
         if expected != snapped and not _near_tier_boundary(session_seconds, boundary_slack):
             warnings.append(

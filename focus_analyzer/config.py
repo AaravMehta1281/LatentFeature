@@ -26,7 +26,8 @@ class DetectionConfig:
 
 @dataclass
 class TimingConfig:
-    # A raw interval more than this relative distance from every tier triggers a warning.
+    # A raw interval more than this relative distance from every tier is used as-is
+    # (not snapped), with a warning: the footage isn't a native iPhone time-lapse.
     tier_tolerance: float = 0.25
     # Session durations within this fraction of a tier boundary don't warn on tier mismatch.
     boundary_slack: float = 0.05

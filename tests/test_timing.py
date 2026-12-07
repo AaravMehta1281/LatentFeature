@@ -45,9 +45,20 @@ def test_session_slightly_off_still_snaps():
     assert r.warnings == []
 
 
-def test_session_wildly_off_warns():
+def test_session_off_tier_uses_exact_interval():
     r = resolve_interval(900, session_seconds=900 * 1.4)  # raw 1.4s, between tiers
-    assert any("from nearest tier" in w for w in r.warnings)
+    assert any("from nearest iPhone tier" in w for w in r.warnings)
+    assert r.source == "session_duration_exact"
+    assert r.interval_seconds == pytest.approx(1.4)
+    assert r.real_duration_seconds == pytest.approx(900 * 1.4)
+
+
+def test_app_export_exact_interval():
+    # Latent share export: 2h 54m of active time compressed into 414 frames.
+    r = resolve_interval(414, session_seconds=174 * 60)
+    assert r.interval_seconds == pytest.approx(174 * 60 / 414)
+    assert r.real_duration_seconds == pytest.approx(174 * 60)
+    assert not any("tier table" in w for w in r.warnings)
 
 
 def test_tier_table_mismatch_warns():
