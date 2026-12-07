@@ -35,10 +35,26 @@ phone:
 
 conversation:
   turn_angle_deg: 25.0
-  yaw_positive_is_image_right: true   # calibrate empirically
+  yaw_positive_is_image_right: auto   # auto (per session), true, or false
+  sign_min_agreement: 0.7
   min_faces_for_baseline: 5
   min_height_frac_of_main: 0.25
   duplicate_iou: 0.7
+  # head direction from pose keypoints when the face isn't found
+  pose_kpt_conf: 0.5
+  pose_fit_min_corr: 0.4        # measurement must track face yaw this well this session
+  pose_fit_min_samples: 20
+  pose_range_margin: 0.5        # ignore pose readings this far past the calibration range
+  pose_yaw_conf_factor: 0.8
+  # is the other person facing you?
+  other_facing_angle_deg: 15.0
+  require_mutual: false         # true = conversation needs the other person facing you
+  mutual_unknown_factor: 0.85
+  mutual_away_factor: 0.7
+  # turned away from screen with nobody there
+  away_angle_deg: 35.0
+  work_direction_min_share: 0.15   # a direction this common counts as work (2nd monitor)
+  work_direction_halfwidth_deg: 10.0
 
 temporal:
   smoothing_window_s: 10.0
@@ -48,7 +64,9 @@ temporal:
     on_phone: 10.0
     possible_conversation: 15.0
     other_person_present: 15.0
+    turned_away: 30.0
   other_person_counts_against_focus: false
+  turned_away_counts_against_focus: true
 
 report:
   working_sample_every: 25

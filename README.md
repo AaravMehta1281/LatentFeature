@@ -1,8 +1,8 @@
 # Focus Analyzer
 
 Takes an iPhone time-lapse of someone working at a desk and estimates how much of the
-session they were **not working**: absent, on their phone, or possibly in conversation
-with someone in frame. Runs fully locally.
+session they were **not working**: absent, on their phone, possibly in conversation
+with someone in frame, or turned away from their work. Runs fully locally.
 
 ## Status
 
@@ -11,7 +11,7 @@ with someone in frame. Runs fully locally.
 | 1 | `schema.py`, `config.py`, `config.yaml` | done |
 | 2 | `timing.py` (frame → real-time interval) | done |
 | 3 | `temporal.py` (smoothing, events, summary) | done |
-| 4 | `signals.py` (main user, phone vs tablet, conversation) | done |
+| 4 | `signals.py` (main user, phone vs tablet, head direction, conversation, turned away) | done |
 | 5 | `video_io.py` (decode, rotation, metadata, duplicates) | done |
 | 6 | `detectors.py` + detection cache | done |
 | 7 | CLI + `report.py` (JSON, CSV, debug frames, timeline) | done |
@@ -41,7 +41,8 @@ seconds instead of re-running the models.
 
 ```
 Pass 1 (slow, cached):  video -> frames -> raw detections  -> detections.jsonl
-Pass 2 (fast):          detections -> main user, baseline yaw -> per-frame state
+Pass 2 (fast):          detections -> main user, head-direction calibration,
+                        work directions -> per-frame state
 Pass 3 (fast):          states -> smooth -> merge gaps -> min-duration -> events/summary
 ```
 
@@ -66,10 +67,25 @@ The core logic (steps 1–4) only needs `numpy`, `pyyaml`, `pytest`. The model s
 
 ## Notes
 
-- **Known limitation, head turns:** MediaPipe loses faces in near-full profile. If the user
-  turns fully toward someone, the face (and yaw) can drop out, so the frame reads
-  `other_person_present` instead of `possible_conversation`. Planned fallback: estimate head
-  direction from the pose model's nose/ear keypoints when no face is found.
+- **Head direction** comes from the face (MediaPipe yaw) when it's found. When it isn't
+  (near-full profile, backlight), it's estimated from pose keypoints: nose position relative
+  to the eyes, ears or shoulders. Each session fits that mapping against face yaw on frames
+  that have both and keeps only measurements that track it (`pose_fit_min_corr`). Readings
+  far outside the calibration range, or from a sideways body (rotated phone), are ignored.
+  `diagnostics.head_direction` in the JSON shows the fits and how many frames used each source.
+- **Left/right sign** (`yaw_positive_is_image_right`) defaults to `auto`: the same fit shows
+  whether positive yaw means image-right, so mirrored cameras are handled.
+- **Conversation** needs the user's head turned past `turn_angle_deg` toward another person.
+  If that person visibly faces back, confidence is full; unknown or facing away lowers it.
+  `require_mutual: true` makes facing back mandatory.
+- **Turned away** fires when the head is more than `away_angle_deg` from every *work
+  direction* and not toward anyone. Work directions are the most common head direction plus
+  any other holding `work_direction_min_share` of the session (a second screen, or the camera
+  moving to a new spot mid-session). Counts against focus unless
+  `temporal.turned_away_counts_against_focus: false`.
+- **Known limitation, pose in profile:** pose-estimated yaw is noisiest in near-profile, so a
+  user working in profile can briefly read as turned away. The camera moving mid-session is
+  handled only approximately (as extra work directions), not as separate segments.
 - **Duplicate frames** are only removed when playback fps is far from 30 *and* many
   frames are copies. A still desk scene at 30 fps keeps every frame (dropping them would
   corrupt the timing).

@@ -21,6 +21,7 @@ STATE_HEX = {
     State.ABSENT: "#2a78d6",
     State.ON_PHONE: "#eb6834",
     State.POSSIBLE_CONVERSATION: "#1baf7a",
+    State.TURNED_AWAY: "#ee7fac",  # palette slot 5 (magenta)
     State.OTHER_PERSON_PRESENT: "#eda100",
 }
 
@@ -42,6 +43,7 @@ def build_result(
     temporal: TemporalResult,
     baseline_yaw: float | None,
     warnings: Sequence[str],
+    head_diagnostics: dict | None = None,
 ) -> dict:
     s = temporal.summary
     return {
@@ -61,6 +63,7 @@ def build_result(
             "duplicates_removed": info.deduplicated,
             "playback_fps": _r(info.playback_fps, 3),
             "baseline_yaw_deg": _r(baseline_yaw),
+            "head_direction": head_diagnostics or {},
             "creation_date": info.metadata.get("creation_date"),
             "rotation": info.metadata.get("rotation"),
             "resolution": [info.width, info.height],
@@ -114,8 +117,25 @@ def _rect(img: np.ndarray, b: Box, color, label: str | None, thick: int) -> None
         cv2.putText(img, label, (p1[0], max(12, p1[1] - 6)), cv2.FONT_HERSHEY_SIMPLEX, thick * 0.3, color, max(1, thick // 2), cv2.LINE_AA)
 
 
+def _head_arrow(img: np.ndarray, sig: FrameSignals, pos_is_right: bool, t: int) -> None:
+    """Horizontal arrow from the head showing turn direction and size (yaw vs baseline),
+    labeled with its source: white from the face, cyan estimated from pose keypoints."""
+    if sig.main_face is not None:
+        cx, cy = sig.main_face.box.center
+    else:
+        b = sig.main_user.box
+        cx, cy = b.center[0], b.y1 + 0.12 * b.height
+    dev = sig.yaw_dev if pos_is_right else -sig.yaw_dev
+    length = max(-1.0, min(1.0, dev / 60.0)) * 0.25 * img.shape[1]
+    color = (255, 255, 255) if sig.yaw_source == "face" else (200, 200, 0)
+    cv2.arrowedLine(img, (int(cx), int(cy)), (int(cx + length), int(cy)), color, t, cv2.LINE_AA, tipLength=0.25)
+    cv2.putText(img, sig.yaw_source or "", (int(cx + length), int(cy) - 4 * t),
+                cv2.FONT_HERSHEY_SIMPLEX, t * 0.3, color, max(1, t // 2), cv2.LINE_AA)
+
+
 def annotate(
-    frame: np.ndarray, sig: FrameSignals, final: State, timing: TimingResult, others: Sequence = ()
+    frame: np.ndarray, sig: FrameSignals, final: State, timing: TimingResult, others: Sequence = (),
+    pos_is_right: bool = True,
 ) -> np.ndarray:
     img = frame.copy()
     t = max(2, round(max(img.shape[:2]) / 600))
@@ -133,12 +153,24 @@ def annotate(
               f"phone {'HELD' if sig.phone_held else 'not held'} r={sig.phone_size_ratio:.2f}", t)
 
     secs = timing.frame_to_seconds(sig.idx)
+    if sig.yaw_dev is not None and sig.main_user is not None:
+        _head_arrow(img, sig, pos_is_right, t)
+
+    yaw_txt = "n/a"
+    if sig.yaw is not None:
+        yaw_txt = f"{sig.yaw:.0f}" + (f" (dev {sig.yaw_dev:+.0f})" if sig.yaw_dev is not None else "")
+        yaw_txt += f" [{sig.yaw_source}]"
+    flags = ""
+    if sig.turned_toward:
+        flags += "  TURNED"
+    if sig.second_person_count:
+        flags += {True: "  facing-back", False: "  not-facing", None: "  facing?"}[sig.other_facing]
+    if sig.turned_away:
+        flags += "  AWAY"
     lines = [
         f"frame {sig.idx}" + (f"  t={secs / 60:.1f}min" if secs is not None else ""),
         f"raw: {sig.state.value}   final: {final.value}",
-        "yaw " + (f"{sig.yaw:.0f} (dev {sig.yaw_dev:+.0f})" if sig.yaw is not None and sig.yaw_dev is not None
-                  else f"{sig.yaw:.0f}" if sig.yaw is not None else "n/a")
-        + f"   others: {sig.second_person_count}" + ("  TURNED" if sig.turned_toward else ""),
+        f"yaw {yaw_txt}   others: {sig.second_person_count}{flags}",
     ]
     if sig.phone_box:
         hd = "n/a" if sig.phone_hand_dist is None else f"{sig.phone_hand_dist:.2f}"
@@ -156,6 +188,7 @@ def write_debug_images(
     video: str | Path, info: VideoInfo, frames: Sequence[FrameSignals], temporal: TemporalResult,
     timing: TimingResult, out_dir: Path, every: int, quality: int,
     others_by_frame: Sequence[Sequence] | None = None,
+    pos_is_right: bool = True,
 ) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("*.jpg"):  # don't mix frames from a previous run
@@ -166,7 +199,7 @@ def write_debug_images(
     for src, frame in iter_frames(video, only=set(by_source)):
         i = by_source[src]
         others = others_by_frame[i] if others_by_frame else ()
-        img = annotate(frame, frames[i], temporal.final[i], timing, others)
+        img = annotate(frame, frames[i], temporal.final[i], timing, others, pos_is_right)
         cv2.imwrite(str(out_dir / f"{i:05d}_{temporal.final[i].value}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, quality])
         n += 1
     return n
@@ -200,7 +233,7 @@ def write_timeline(path: Path, raw: Sequence[State], final: Sequence[State], tim
         s.set_visible(False)
     ax.legend(
         handles=[Patch(color=STATE_HEX[s], label=s.value.replace("_", " ")) for s in State],
-        loc="upper center", bbox_to_anchor=(0.5, -0.45), ncol=5, frameon=False, fontsize=8, labelcolor="#3d3d3a",
+        loc="upper center", bbox_to_anchor=(0.5, -0.45), ncol=6, frameon=False, fontsize=8, labelcolor="#3d3d3a",
     )
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -83,7 +83,7 @@ def analyze(
     )
 
     warnings = info.warnings + timing.warnings + sig.warnings + temporal.warnings
-    result = build_result(video, info, timing, temporal, sig.baseline_yaw, warnings)
+    result = build_result(video, info, timing, temporal, sig.baseline_yaw, warnings, sig.diagnostics())
 
     if out_json:
         write_json(result, out_json)
@@ -94,6 +94,7 @@ def analyze(
         n = write_debug_images(
             video, info, sig.frames, temporal, timing, debug_dir / "frames",
             cfg.report.working_sample_every, cfg.report.jpeg_quality, others,
+            sig.head.pos_is_right if sig.head else True,
         )
         log.info("wrote %d debug frames, frames.csv and timeline.png to %s", n, debug_dir)
     return result

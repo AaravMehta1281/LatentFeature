@@ -138,7 +138,10 @@ def build_events(
 
 
 def summarize(
-    states: Sequence[State], timing: TimingResult, other_person_counts_against_focus: bool
+    states: Sequence[State],
+    timing: TimingResult,
+    other_person_counts_against_focus: bool,
+    turned_away_counts_against_focus: bool = True,
 ) -> Summary:
     total = len(states)
     counts = {s: 0 for s in State}
@@ -150,6 +153,8 @@ def summarize(
     focus = pct[State.WORKING]
     if not other_person_counts_against_focus:
         focus += pct[State.OTHER_PERSON_PRESENT]
+    if not turned_away_counts_against_focus:
+        focus += pct[State.TURNED_AWAY]
     return Summary(total, counts, pct, focus, timing.real_duration_seconds)
 
 
@@ -180,6 +185,9 @@ def process_states(
         smoothed=smoothed,
         final=final,
         events=build_events(final, confidences, timing),
-        summary=summarize(final, timing, cfg.other_person_counts_against_focus),
+        summary=summarize(
+            final, timing, cfg.other_person_counts_against_focus,
+            cfg.turned_away_counts_against_focus,
+        ),
         warnings=warnings,
     )

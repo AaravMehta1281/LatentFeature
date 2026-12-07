@@ -66,13 +66,43 @@ class PhoneConfig:
 @dataclass
 class ConversationConfig:
     turn_angle_deg: float = 25.0
-    # Sign convention of yaw vs image direction; determine empirically (front cams mirror).
-    yaw_positive_is_image_right: bool = True
+    # Sign convention of yaw vs image direction. "auto" works it out per session by
+    # comparing face yaw with where the nose sits relative to the eyes/ears/shoulders;
+    # true/false force it.
+    yaw_positive_is_image_right: bool | str = "auto"
+    # Auto sign: weighted share of pose measurements that must agree, else fall back to true.
+    sign_min_agreement: float = 0.7
     min_faces_for_baseline: int = 5
     # Ignore other-person boxes shorter than this fraction of the main user's box height.
     min_height_frac_of_main: float = 0.25
     # Other-person boxes overlapping the main user more than this are treated as duplicates.
     duplicate_iou: float = 0.7
+    # --- head direction from pose keypoints (used when the face isn't found)
+    pose_kpt_conf: float = 0.5
+    # A pose measurement is used only if it correlates with face yaw at least this well
+    # in this session, over at least pose_fit_min_samples frames.
+    pose_fit_min_corr: float = 0.4
+    pose_fit_min_samples: int = 20
+    # Pose measurements beyond the calibration range by more than this fraction of the
+    # range are treated as unreliable (keypoint glitches, rotated camera).
+    pose_range_margin: float = 0.5
+    # Confidence multiplier for states that rely on pose-estimated yaw.
+    pose_yaw_conf_factor: float = 0.8
+    # --- is the other person facing the main user?
+    # Other person counts as facing the user when turned this far toward the user's side.
+    other_facing_angle_deg: float = 15.0
+    # If true, a conversation needs the other person to visibly face the user.
+    require_mutual: bool = False
+    # Confidence multipliers when the other person's direction is unknown / facing away.
+    mutual_unknown_factor: float = 0.85
+    mutual_away_factor: float = 0.7
+    # --- turned away (long head turn not toward anyone or any work direction)
+    away_angle_deg: float = 35.0
+    # Directions holding at least this share of the session's yaw samples count as
+    # work directions (e.g. a second monitor), not "turned away".
+    work_direction_min_share: float = 0.15
+    # Half-width (degrees) of the window used to find work directions.
+    work_direction_halfwidth_deg: float = 10.0
 
 
 @dataclass
@@ -85,9 +115,11 @@ class TemporalConfig:
             "on_phone": 10.0,
             "possible_conversation": 15.0,
             "other_person_present": 15.0,
+            "turned_away": 30.0,
         }
     )
     other_person_counts_against_focus: bool = False
+    turned_away_counts_against_focus: bool = True
 
 
 @dataclass

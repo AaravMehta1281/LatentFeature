@@ -170,3 +170,10 @@ def test_mismatched_lengths_raise():
     timing = resolve_interval(3, override_interval=1.0)
     with pytest.raises(ValueError):
         process_states([W, W, W], [1.0], timing, TemporalConfig())
+
+
+def test_summarize_turned_away_focus_flag():
+    timing = resolve_interval(10, override_interval=2.0)
+    s = seq((W, 8), (State.TURNED_AWAY, 2))
+    assert summarize(s, timing, False).focus_percent == pytest.approx(80)
+    assert summarize(s, timing, False, turned_away_counts_against_focus=False).focus_percent == pytest.approx(100)

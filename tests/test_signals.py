@@ -5,10 +5,15 @@ import pytest
 from focus_analyzer.config import Config
 from focus_analyzer.schema import Box, Face, FrameDetections, Person, State
 from focus_analyzer.signals import (
+    HeadModel,
+    FeatureFit,
     check_phone,
     compute_frame_signals,
     compute_signals,
+    find_work_directions,
+    fit_head_model,
     is_turned_toward,
+    pose_head_features,
     select_main_user,
 )
 
@@ -135,8 +140,16 @@ def test_turned_toward_person_is_conversation(cfg):
     assert sig.state is State.POSSIBLE_CONVERSATION
 
 
-def test_turned_away_is_only_other_present(cfg):
-    face = Face(FACE.box, yaw=-40)
+def test_turned_away_from_other_person_is_turned_away(cfg):
+    face = Face(FACE.box, yaw=-40)  # -45 from baseline: away from the roommate, past 35
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[face])
+    sig = compute_frame_signals(det, USER, 5.0, cfg)
+    assert not sig.turned_toward
+    assert sig.state is State.TURNED_AWAY
+
+
+def test_moderate_turn_away_from_person_is_only_other_present(cfg):
+    face = Face(FACE.box, yaw=-25)  # -30: past the conversation angle, short of away angle
     det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[face])
     assert compute_frame_signals(det, USER, 5.0, cfg).state is State.OTHER_PERSON_PRESENT
 
@@ -223,3 +236,224 @@ def test_baseline_needs_enough_faces(cfg):
     res = compute_signals(dets, cfg)
     assert res.baseline_yaw is None
     assert any("baseline" in w for w in res.warnings)
+
+
+# --------------------------------------------------------------- head direction from pose
+
+
+def head_kpts(turn, wrists=((800, 800), (1100, 800))):
+    """USER keypoints with the nose shifted by ``turn`` (eye half-widths) toward image-right."""
+    k = list(kpts(*wrists))
+    k[0] = (950 + 30 * turn, 330, 0.9)  # nose
+    k[1] = (920, 310, 0.9)  # left eye
+    k[2] = (980, 310, 0.9)  # right eye
+    k[3] = (900, 320, 0.9)  # left ear
+    k[4] = (1000, 320, 0.9)  # right ear
+    k[5] = (820, 500, 0.9)  # left shoulder
+    k[6] = (1080, 500, 0.9)  # right shoulder
+    return tuple(k)
+
+
+def user(turn):
+    return Person(USER.box, head_kpts(turn))
+
+
+def test_pose_features_positive_for_image_right_turn():
+    f = pose_head_features(user(0.5), 0.5)
+    assert f["eye"] == pytest.approx(0.5)
+    assert f["ear"] > 0 and f["shoulder"] > 0
+    assert all(v < 0 for v in pose_head_features(user(-0.5), 0.5).values())
+
+
+def test_pose_features_need_nose():
+    k = list(head_kpts(0.5))
+    k[0] = (0.0, 0.0, 0.0)
+    assert pose_head_features(Person(USER.box, tuple(k)), 0.5) == {}
+
+
+def _pairs(slope, n=40):
+    return [(5 + slope * t, {"eye": t}) for t in [((i % 9) - 4) / 8 for i in range(n)]]
+
+
+def test_fit_auto_sign_positive(cfg):
+    head, warnings = fit_head_model(_pairs(40), cfg)
+    assert head.pos_is_right and head.sign_source == "auto"
+    assert head.fits[0].name == "eye"
+    assert head.fits[0].slope == pytest.approx(40)
+    assert head.pose_yaw(user(0.5), 0.5) == pytest.approx(25)
+    assert warnings == []
+
+
+def test_fit_auto_sign_negative_mirrored_camera(cfg):
+    head, _ = fit_head_model(_pairs(-40), cfg)
+    assert head.pos_is_right is False
+    # Pose yaw stays in face-yaw units, whatever the sign.
+    assert head.pose_yaw(user(0.5), 0.5) == pytest.approx(5 - 20)
+
+
+def test_fit_forced_sign(cfg):
+    cfg.conversation.yaw_positive_is_image_right = False
+    head, _ = fit_head_model(_pairs(40), cfg)
+    assert head.pos_is_right is False and head.sign_source == "config"
+
+
+def test_fit_rejects_uncorrelated_feature(cfg):
+    pairs = [(5 + (i % 2) * 30, {"eye": (i // 2 % 2) - 0.5}) for i in range(40)]
+    head, warnings = fit_head_model(pairs, cfg)
+    assert head.fits == []
+    assert head.sign_source == "auto_fallback" and head.pos_is_right
+    assert any("no pose measurement" in w for w in warnings)
+
+
+def test_fit_needs_enough_samples(cfg):
+    head, _ = fit_head_model(_pairs(40, n=10), cfg)
+    assert head.fits == []
+
+
+def test_bad_sign_value_rejected(cfg):
+    cfg.conversation.yaw_positive_is_image_right = "sideways"
+    with pytest.raises(ValueError):
+        fit_head_model(_pairs(40), cfg)
+
+
+EYE_MODEL = HeadModel([FeatureFit("eye", 40.0, 5.0, 0.9, 50)], True, "auto", 1.0)
+
+
+def test_pose_yaw_used_when_face_missing(cfg):
+    det = frame(persons=[user(1.0), ROOMMATE_RIGHT])  # no face; nose turned image-right
+    sig = compute_frame_signals(det, user(1.0), 5.0, cfg, EYE_MODEL)
+    assert sig.yaw_source == "pose"
+    assert sig.yaw_dev == pytest.approx(40)
+    assert sig.state is State.POSSIBLE_CONVERSATION
+    # pose factor 0.8 x unknown-mutual factor 0.85 x roommate conf 0.85
+    assert sig.confidence == pytest.approx(0.85 * 0.85 * 0.8)
+
+
+def test_face_yaw_preferred_over_pose(cfg):
+    det = frame(persons=[user(1.0)], faces=[FACE])
+    sig = compute_frame_signals(det, user(1.0), 5.0, cfg, EYE_MODEL)
+    assert sig.yaw_source == "face" and sig.yaw == 5.0
+
+
+# --------------------------------------------------------------- is the other person facing back
+
+
+def roommate_face(yaw):
+    return Face(Box(1620, 200, 1730, 340, 0.9), yaw=yaw)
+
+
+def test_other_facing_back_boosts_confidence(cfg):
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[Face(FACE.box, yaw=40), roommate_face(-30)])
+    sig = compute_frame_signals(det, USER, 5.0, cfg)
+    assert sig.other_facing is True
+    assert sig.state is State.POSSIBLE_CONVERSATION
+    assert sig.confidence == pytest.approx(0.85)
+
+
+def test_other_facing_away_lowers_confidence(cfg):
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[Face(FACE.box, yaw=40), roommate_face(30)])
+    sig = compute_frame_signals(det, USER, 5.0, cfg)
+    assert sig.other_facing is False
+    assert sig.state is State.POSSIBLE_CONVERSATION
+    assert sig.confidence == pytest.approx(0.85 * 0.7)
+
+
+def test_other_facing_from_pose(cfg):
+    # Roommate's nose shifted toward image-left (toward the user), no face found.
+    k = list(head_kpts(0))
+    shift = 800
+    k = [(x + shift, y, c) for x, y, c in k]
+    k[0] = (950 + shift - 30, 330, 0.9)
+    roommate = Person(Box(1500, 150, 1850, 1080, 0.85), tuple(k))
+    det = frame(persons=[USER, roommate], faces=[Face(FACE.box, yaw=40)])
+    sig = compute_frame_signals(det, USER, 5.0, cfg, EYE_MODEL)
+    assert sig.other_facing is True
+
+
+def test_require_mutual(cfg):
+    cfg.conversation.require_mutual = True
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[Face(FACE.box, yaw=40)])
+    assert compute_frame_signals(det, USER, 5.0, cfg).state is State.OTHER_PERSON_PRESENT
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[Face(FACE.box, yaw=40), roommate_face(-30)])
+    assert compute_frame_signals(det, USER, 5.0, cfg).state is State.POSSIBLE_CONVERSATION
+
+
+def test_other_gap_logged(cfg):
+    det = frame(persons=[USER, ROOMMATE_RIGHT], faces=[FACE])
+    sig = compute_frame_signals(det, USER, 5.0, cfg)
+    assert sig.other_gap == pytest.approx(300 / 880)
+
+
+# --------------------------------------------------------------- turned away / work directions
+
+
+def test_turned_away_alone(cfg):
+    det = frame(persons=[USER], faces=[Face(FACE.box, yaw=50)])  # +45, nobody there
+    sig = compute_frame_signals(det, USER, 5.0, cfg)
+    assert sig.turned_away and sig.state is State.TURNED_AWAY
+    assert sig.confidence == pytest.approx(45 / 70)
+
+
+def test_small_turn_alone_is_working(cfg):
+    det = frame(persons=[USER], faces=[Face(FACE.box, yaw=35)])  # +30 < 35
+    assert compute_frame_signals(det, USER, 5.0, cfg).state is State.WORKING
+
+
+def test_secondary_work_direction_not_turned_away(cfg):
+    det = frame(persons=[USER], faces=[Face(FACE.box, yaw=55)])
+    sig = compute_frame_signals(det, USER, 5.0, cfg, work_dirs=[5.0, 55.0])
+    assert sig.work_dir_dev == 0
+    assert sig.state is State.WORKING
+
+
+def test_phone_beats_turned_away(cfg):
+    phone = Box(780, 760, 840, 870, 0.7)
+    det = frame(persons=[USER], phones=[phone], faces=[Face(FACE.box, yaw=60)])
+    assert compute_frame_signals(det, USER, 5.0, cfg).state is State.ON_PHONE
+
+
+def test_find_work_directions_single_mode():
+    yaws = [5 + (i % 7) - 3 for i in range(100)] + [60, 61]
+    assert find_work_directions(yaws, 10, 0.15, 35) == [pytest.approx(5, abs=1)]
+
+
+def test_find_work_directions_second_monitor():
+    yaws = [5 + (i % 5) - 2 for i in range(70)] + [55 + (i % 5) - 2 for i in range(30)]
+    dirs = find_work_directions(yaws, 10, 0.15, 35)
+    assert dirs == [pytest.approx(5, abs=1), pytest.approx(55, abs=1)]
+
+
+def test_find_work_directions_empty():
+    assert find_work_directions([], 10, 0.15, 35) == []
+
+
+def test_compute_signals_pose_fallback_end_to_end(cfg):
+    dets = []
+    for i in range(28):  # calibration: face + pose agree, natural head motion
+        t = ((i % 7) - 3) / 5  # 4 full cycles -> symmetric around yaw 5
+        dets.append(frame(i, persons=[user(t)], faces=[Face(FACE.box, yaw=5 + 40 * t)]))
+    for i in range(28, 32):  # face lost while turned hard toward the roommate
+        dets.append(frame(i, persons=[user(1.0), ROOMMATE_RIGHT]))
+    res = compute_signals(dets, cfg)
+    assert res.head.sign_source == "auto" and res.head.pos_is_right
+    assert res.baseline_yaw == pytest.approx(5, abs=3)
+    assert len(res.work_directions) == 1
+    assert [f.yaw_source for f in res.frames[28:]] == ["pose"] * 4
+    assert [f.state for f in res.frames[28:]] == [State.POSSIBLE_CONVERSATION] * 4
+    d = res.diagnostics()
+    assert d["yaw_from_pose_frames"] == 4 and d["pose_fits"]
+
+
+def test_pose_features_skip_sideways_person():
+    # Camera rotated 90°: shoulders stacked vertically.
+    k = list(head_kpts(0.5))
+    k[5] = (900, 300, 0.9)
+    k[6] = (920, 600, 0.9)
+    assert pose_head_features(Person(USER.box, tuple(k)), 0.5) == {}
+
+
+def test_pose_yaw_rejects_values_far_outside_calibration(cfg):
+    fit = FeatureFit("eye", 40.0, 5.0, 0.9, 50, lo=-0.5, hi=0.5)
+    head = HeadModel([fit], True, "auto", 1.0)
+    assert head.pose_yaw(user(0.9), 0.5) == pytest.approx(41)  # inside range + 50% margin
+    assert head.pose_yaw(user(3.0), 0.5) is None

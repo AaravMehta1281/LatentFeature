@@ -11,6 +11,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 # COCO-17 keypoint indices used by YOLO-pose.
+KPT_NOSE = 0
+KPT_LEFT_EYE = 1
+KPT_RIGHT_EYE = 2
+KPT_LEFT_EAR = 3
+KPT_RIGHT_EAR = 4
+KPT_LEFT_SHOULDER = 5
+KPT_RIGHT_SHOULDER = 6
 KPT_LEFT_WRIST = 9
 KPT_RIGHT_WRIST = 10
 
@@ -21,6 +28,7 @@ class State(StrEnum):
     ABSENT = "absent"
     ON_PHONE = "on_phone"
     POSSIBLE_CONVERSATION = "possible_conversation"
+    TURNED_AWAY = "turned_away"
     OTHER_PERSON_PRESENT = "other_person_present"
     WORKING = "working"
 
@@ -101,6 +109,13 @@ class Person:
                 out.append((x, y))
         return out
 
+    def kpt(self, idx: int, min_conf: float) -> tuple[float, float] | None:
+        """(x, y) of keypoint ``idx`` if present and confident enough."""
+        if not self.keypoints or len(self.keypoints) <= idx:
+            return None
+        x, y, c = self.keypoints[idx]
+        return (x, y) if c >= min_conf else None
+
 
 @dataclass(frozen=True)
 class Face:
@@ -148,7 +163,15 @@ class FrameSignals:
     second_person_count: int = 0
     yaw: float | None = None
     yaw_dev: float | None = None
+    yaw_source: str | None = None  # "face" | "pose"
     turned_toward: bool = False
+    # Is any other person in frame facing the main user? None = couldn't tell.
+    other_facing: bool | None = None
+    # Gap between the main user and the nearest other person / main user height.
+    other_gap: float | None = None
+    # Degrees from the nearest work direction (baseline or a secondary screen).
+    work_dir_dev: float | None = None
+    turned_away: bool = False
 
     def to_row(self) -> dict:
         return {
@@ -166,7 +189,12 @@ class FrameSignals:
             "second_person_count": self.second_person_count,
             "yaw": self.yaw,
             "yaw_dev": self.yaw_dev,
+            "yaw_source": self.yaw_source,
             "turned_toward": self.turned_toward,
+            "other_facing": self.other_facing,
+            "other_gap": self.other_gap,
+            "work_dir_dev": self.work_dir_dev,
+            "turned_away": self.turned_away,
         }
 
 
